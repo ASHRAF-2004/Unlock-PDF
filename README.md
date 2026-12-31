@@ -1,65 +1,82 @@
-# Unlock PDF – Super Simple Guide
+<p align="center"><img src="assets/brand/wordmark.png" alt="Unlock PDF" width="440"></p>
 
-Unlock PDF is a helper tool that tries many passwords on a locked PDF file until it finds the right one. Follow these quick steps to build it and run it on your computer.
+<p align="center">Recover the password for a PDF <strong>you own</strong> — a fast native Windows app over a C++ search engine.</p>
 
-## What you need first
-- A computer with Windows, macOS, or Linux.
-- CMake (version 3.16 or newer).
-- A C++17 compiler:
-  - **Windows:** Visual Studio 2019 or newer (MSVC).
-  - **macOS:** Xcode command-line tools.
-  - **Linux:** GCC 9+ or Clang 10+.
-- (Optional) Python 3 if you want to use the simple graphical window in `gui/unlock_pdf_gui.py`.
+<p align="center"><img src="docs/screenshot.png" alt="Unlock PDF app" width="620"></p>
 
-## Build the tool
-Choose the instructions for your operating system. Each set creates a `build` folder with the program inside it.
+> Use Unlock PDF only on documents you are authorized to open. It does not break
+> encryption — it tries passwords you supply (a wordlist) or generates candidates
+> (brute force) against the PDF's own key check.
 
-### Windows
-Open "x64 Native Tools Command Prompt for VS" or PowerShell, then run:
+---
+
+## Download (recommended)
+
+Grab the latest `UnlockPDF-<version>-win64.zip` from the
+[Releases](https://github.com/ASHRAF-2004/Unlock-PDF/releases) page, unzip it, and
+run **`Unlock PDF.exe`**. Keep `pdf_password_retriever.exe` next to it — the app
+launches it as its engine.
+
+No install, no runtime, fully offline, no telemetry.
+
+## The app
+
+- **Drag-and-drop** the locked PDF and an optional wordlist onto the window.
+- **Live progress:** attempts, attempts/sec, elapsed time, and the current
+  candidate, with Cancel.
+- **Found-password reveal** with the encryption type and a one-click **Copy**.
+- **PDF Info** panel and an **About** box with the version.
+- Keyboard: `Enter`/`Ctrl+R` Unlock · `Esc` Cancel · `Ctrl+I` Info ·
+  `Ctrl+Shift+C` copy password · `Ctrl+L` clear log · `F1` About.
+
+The GUI never slows the search: the engine runs as a separate process at full
+native speed and the UI only observes its output.
+
+## Build from source
+
+### The Windows app (clang++, no CMake needed)
+
+Needs [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) (`clang++`, `windres`)
+on `PATH`. From the repo root:
+
 ```powershell
-cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
+```
+
+This builds the engine and `Unlock PDF.exe` into `build/` and packages a zip into
+`dist/`. Add `-Run` to launch the app when it finishes.
+
+### The command-line engine (cross-platform, CMake)
+
+```powershell
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
-The program will appear at `build/Release/pdf_password_retriever.exe`.
 
-### macOS
-Open Terminal, then run:
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
+The engine appears at `build/pdf_password_retriever(.exe)`.
+
+## Command-line usage
+
+Test passwords from a wordlist (one per line):
+
+```powershell
+.\pdf_password_retriever.exe --pdf locked.pdf --wordlist passwords.txt
 ```
-The program will appear at `build/pdf_password_retriever`.
-
-### Linux
-Open your shell, then run:
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build
-```
-The program will appear at `build/pdf_password_retriever`.
-
-## Run the command-line tool
-Use the program to test passwords from a word list (a text file with one password per line).
-
-- **Windows:**
-  ```powershell
-  .\build\Release\pdf_password_retriever.exe --pdf locked.pdf --wordlist passwords.txt
-  ```
-- **macOS/Linux:**
-  ```bash
-  ./build/pdf_password_retriever --pdf locked.pdf --wordlist passwords.txt
-  ```
 
 Helpful options:
-- `--min-length <number>` and `--max-length <number>` choose the shortest and longest passwords to try when you do not use a word list.
-- `--threads <number>` uses more CPU cores to go faster.
-- `--info <file>` shows PDF details without cracking it.
 
-## Try the simple GUI (optional)
-1. Build the command-line tool first.
-2. Start the GUI:
-   - **Windows:** double-click `gui/unlock_pdf_gui.pyw` or run `python gui\unlock_pdf_gui.py`.
-   - **macOS/Linux:** `python3 gui/unlock_pdf_gui.py`
-3. Pick the program, the locked PDF, and your word list. Press **Run Crack** to start.
+- `--min-length <n>` / `--max-length <n>` — length range for brute force (no wordlist).
+- `--include-uppercase` / `--exclude-uppercase` (and `lowercase`, `digits`, `special`).
+- `--custom-chars <chars>` / `--use-custom-only` — restrict the alphabet.
+- `--threads <n>` — worker threads (default: all cores).
+- `--info <file>` — show PDF encryption details without cracking.
 
-Now you are ready to unlock PDFs like a pro!
+## Brand
+
+Identity, logo and color tokens live in [`assets/brand/`](assets/brand/).
+
+## Versioning
+
+Released as `0.x` until the owner declares 1.0. See [CHANGELOG.md](CHANGELOG.md).
+
+<sub>© Ashraf Ali Hussain Al-Saloul</sub>

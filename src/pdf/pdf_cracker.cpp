@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -282,6 +283,11 @@ bool crack_with_source(PasswordSource& source,
     std::string found_password;
     std::string found_variant;
 
+    // Opt-in live candidate sampling for GUI frontends. Checked once here (not
+    // per attempt) and only emitted at the existing throttle gate, so the search
+    // loop keeps its full native speed. Unset => byte-identical CLI output.
+    const bool show_candidate = std::getenv("UNLOCK_PDF_SHOW_CANDIDATE") != nullptr;
+
     auto start_time = std::chrono::steady_clock::now();
 
     auto worker = [&]() {
@@ -315,6 +321,9 @@ bool crack_with_source(PasswordSource& source,
 
             if (attempt % 100 == 0) {
                 print_progress(attempt, result.total_passwords);
+                if (show_candidate) {
+                    std::cout << "\nCANDIDATE:" << password << std::flush;
+                }
             }
         }
     };
@@ -492,6 +501,9 @@ bool crack_pdf_bruteforce(const unlock_pdf::util::WordlistOptions& options,
     std::string found_password;
     std::string found_variant;
 
+    // See crack_with_source: opt-in, throttle-gated, never per attempt.
+    const bool show_candidate = std::getenv("UNLOCK_PDF_SHOW_CANDIDATE") != nullptr;
+
     auto worker = [&](const Task& task) {
         std::size_t total_positions = task.target_length - task.prefix.size();
         if (total_positions == 0) {
@@ -533,6 +545,9 @@ bool crack_pdf_bruteforce(const unlock_pdf::util::WordlistOptions& options,
             std::size_t tried = ++passwords_tried;
             if (tried % 1000 == 0) {
                 print_progress(tried, 0);
+                if (show_candidate) {
+                    std::cout << "\nCANDIDATE:" << candidate << std::flush;
+                }
             }
 
             std::size_t pos = total_positions;
