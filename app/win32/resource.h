@@ -25,5 +25,9 @@
 #define IDC_COPY         1016
 #define IDC_LOG          1017
 #define IDC_PROGRESS     1018
+#define IDC_DEV_CPU      1019
+#define IDC_DEV_GPU      1020
+#define IDC_DEV_BOTH     1021
+#define IDC_GPUPICK      1022
 
 #endif  // UNLOCK_PDF_APP_RESOURCE_H

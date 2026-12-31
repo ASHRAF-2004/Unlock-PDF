@@ -3,6 +3,38 @@
 All notable changes to Unlock PDF are documented here. Versions stay in the
 `0.x` range until the owner declares 1.0.
 
+## [0.2.0] - 2026-12-31
+
+GPU acceleration and a device selector. Password verification (MD5 + RC4) now
+runs on the GPU via OpenCL for the standard security handler, with the option to
+use the CPU and GPU together on disjoint candidates.
+
+### Added
+- **GPU cracking engine** (`src/pdf/gpu/`): an OpenCL implementation of the
+  standard-handler user-password check (RC4-40/R2, RC4-128/R3, AES-128/R4) that
+  derives the key and verifies it entirely on the GPU. The OpenCL runtime is
+  loaded at run time (`OpenCL.dll`), so no SDK or import library is required.
+- **Device selection** across the CLI and GUI:
+  - CLI: `--device cpu|gpu|both`, `--gpu-index N`, and `--list-devices`.
+  - GUI: a CPU / GPU / Both selector plus a GPU picker (shown when a GPU is
+    present; a dropdown when more than one is detected). Applies to both wordlist
+    and brute-force runs.
+- **Both mode**: the CPU threads and the GPU pull from one shared candidate
+  cursor, so each tries passwords the other does not; the first match wins.
+- Short per-revision test PDFs under `tests/pdfs/` for fast verification.
+
+### Fixed
+- Worked around an AMD OpenCL optimizer miscompilation of the inlined
+  verification kernel by marking the MD5 and RC4 device functions `noinline`;
+  GPU results now match the CPU reference exactly on R2/R3/R4.
+
+### Notes
+- GPU acceleration covers the standard security handler only. Other handlers,
+  and any PDF the GPU path does not support, fall back to the CPU engine (with
+  `--device gpu`, an unsupported PDF is reported rather than run on the CPU).
+
+[0.2.0]: https://github.com/ASHRAF-2004/Unlock-PDF/releases/tag/v0.2.0
+
 ## [0.1.0] - 2026-12-31
 
 First packaged release: a brand identity and a polished native Windows app on

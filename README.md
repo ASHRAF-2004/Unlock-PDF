@@ -22,6 +22,9 @@ No install, no runtime, fully offline, no telemetry.
 ## The app
 
 - **Drag-and-drop** the locked PDF and an optional wordlist onto the window.
+- **CPU / GPU / Both** device selector (plus a GPU picker when more than one GPU
+  is present). GPU acceleration covers the standard security handler; in **Both**
+  mode the CPU and GPU share one candidate stream and never retry each other's.
 - **Live progress:** attempts, attempts/sec, elapsed time, and the current
   candidate, with Cancel.
 - **Found-password reveal** with the encryption type and a one-click **Copy**.
@@ -69,7 +72,13 @@ Helpful options:
 - `--include-uppercase` / `--exclude-uppercase` (and `lowercase`, `digits`, `special`).
 - `--custom-chars <chars>` / `--use-custom-only` — restrict the alphabet.
 - `--threads <n>` — worker threads (default: all cores).
+- `--device cpu|gpu|both` — where to run (default: `cpu`); `both` splits
+  candidates between the CPU and GPU.
+- `--gpu-index <n>` / `--list-devices` — choose and enumerate OpenCL GPUs.
 - `--info <file>` — show PDF encryption details without cracking.
+
+GPU acceleration applies to the standard security handler (RC4-40, RC4-128,
+AES-128). Unsupported PDFs fall back to the CPU engine.
 
 ## Brand
 

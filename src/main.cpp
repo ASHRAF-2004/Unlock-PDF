@@ -2,6 +2,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "pdf/gpu/gpu_cracker.h"
 #include "pdf/pdf_cracker.h"
 #include "pdf/pdf_parser.h"
 #include "util/wordlist_generator.h"
@@ -14,7 +15,10 @@ void print_usage(const char* program) {
               << "  --info <path>              Print PDF encryption details and exit\n"
               << "  --pdf <path>                Path to the encrypted PDF file\n"
               << "  --wordlist <path>           Path to a password wordlist file (streamed on demand)\n"
-              << "  --threads <n>               Number of worker threads (default: auto)\n\n"
+              << "  --threads <n>               Number of worker threads (default: auto)\n"
+              << "  --device <cpu|gpu|both>     Compute device (default: cpu). gpu/both use OpenCL\n"
+              << "  --gpu-index <n>             GPU ordinal from --list-devices (default: 0)\n"
+              << "  --list-devices              List available OpenCL GPU devices and exit\n\n"
               << "Brute-force configuration:\n"
               << "  --min-length <n>            Minimum password length (default: 6)\n"
               << "  --max-length <n>            Maximum password length (default: 32)\n"
@@ -48,6 +52,9 @@ int main(int argc, char* argv[]) {
     bool info_only = false;
     std::string wordlist_path;
     unsigned int thread_count = 0;
+    std::string device = "cpu";
+    int gpu_index = 0;
+    bool list_devices = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -99,12 +106,33 @@ int main(int argc, char* argv[]) {
             word_options.include_special = false;
         } else if (arg == "--threads") {
             thread_count = static_cast<unsigned int>(std::stoul(require_value(arg)));
+        } else if (arg == "--device") {
+            device = require_value(arg);
+        } else if (arg == "--gpu-index") {
+            gpu_index = static_cast<int>(std::stoul(require_value(arg)));
+        } else if (arg == "--list-devices") {
+            list_devices = true;
         } else {
             throw std::runtime_error("unknown option: " + arg);
         }
     }
 
     try {
+        if (list_devices) {
+            auto devices = unlock_pdf::pdf::gpu::list_devices();
+            if (devices.empty()) {
+                std::cout << "No OpenCL GPU devices found." << std::endl;
+            } else {
+                std::cout << "OpenCL GPU devices:" << std::endl;
+                for (std::size_t i = 0; i < devices.size(); ++i) {
+                    const auto& d = devices[i];
+                    std::cout << "  [" << i << "] " << d.name << "  (" << d.compute_units
+                              << " CU, " << (d.global_mem / (1024 * 1024)) << " MB)" << std::endl;
+                }
+            }
+            return 0;
+        }
+
         if (info_only) {
             if (pdf_path.empty()) {
                 std::cerr << "Error: no PDF path provided for --info" << std::endl;
@@ -119,7 +147,40 @@ int main(int argc, char* argv[]) {
 
         if (!pdf_path.empty()) {
             unlock_pdf::pdf::CrackResult result;
-            if (wordlist_path.empty()) {
+            bool want_gpu = (device == "gpu" || device == "both");
+            bool use_cpu_assist = (device == "both");
+
+            if (want_gpu) {
+                if (!unlock_pdf::pdf::gpu::opencl_runtime_available()) {
+                    if (device == "gpu") {
+                        std::cerr << "Error: no OpenCL runtime available for --device gpu." << std::endl;
+                        return 1;
+                    }
+                    std::cout << "No OpenCL runtime; falling back to CPU." << std::endl;
+                    want_gpu = false;
+                }
+            }
+            if (want_gpu) {
+                unlock_pdf::pdf::PDFEncryptInfo probe;
+                bool supported = unlock_pdf::pdf::read_pdf_encrypt_info(pdf_path, probe) &&
+                                 unlock_pdf::pdf::gpu::is_supported(probe);
+                if (!supported) {
+                    if (device == "gpu") {
+                        std::cerr << "Error: this PDF's encryption is not GPU-accelerated; use "
+                                     "--device cpu." << std::endl;
+                        return 1;
+                    }
+                    std::cout << "Encryption not GPU-accelerated; using CPU." << std::endl;
+                    want_gpu = false;
+                }
+            }
+
+            if (want_gpu) {
+                if (!unlock_pdf::pdf::gpu::crack(pdf_path, word_options, wordlist_path, result,
+                                                 gpu_index, use_cpu_assist, thread_count)) {
+                    return 1;
+                }
+            } else if (wordlist_path.empty()) {
                 if (!unlock_pdf::pdf::crack_pdf_bruteforce(word_options, pdf_path, result, thread_count)) {
                     return 1;
                 }

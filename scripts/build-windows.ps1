@@ -16,7 +16,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.0",
+    [string]$Version = "0.2.0",
     [switch]$Run
 )
 
@@ -61,7 +61,7 @@ $common = @("-std=c++17", "-O2", "-Iinclude", "-DNDEBUG", "-D_CRT_SECURE_NO_WARN
 
 Write-Host "`n[1/4] Building pdf_password_retriever.exe ..."
 & $clang @common "src/main.cpp" "src/util/wordlist_generator.cpp" "src/pdf/pdf_cracker.cpp" `
-    @pdfSrc -o "$build/pdf_password_retriever.exe"
+    "src/pdf/gpu/gpu_cracker.cpp" @pdfSrc -o "$build/pdf_password_retriever.exe"
 if ($LASTEXITCODE) { throw "engine build failed" }
 
 Write-Host "[2/4] Building device_probe.exe ..."

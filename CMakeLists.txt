@@ -10,6 +10,7 @@ add_executable(pdf_password_retriever
     src/util/wordlist_generator.cpp
     src/pdf/pdf_parser.cpp
     src/pdf/pdf_cracker.cpp
+    src/pdf/gpu/gpu_cracker.cpp
     src/pdf/encryption/encryption_handler_registry.cpp
     src/pdf/encryption/standard_security_utils.cpp
     src/pdf/encryption/rc4_40_handler.cpp

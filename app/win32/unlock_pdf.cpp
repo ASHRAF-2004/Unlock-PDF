@@ -53,7 +53,7 @@
 #define TIMER_STATS  1
 
 static const wchar_t* APP_TITLE   = L"Unlock PDF";
-static const wchar_t* APP_VERSION = L"0.1.0";
+static const wchar_t* APP_VERSION = L"0.2.0";
 
 // ---- Globals -------------------------------------------------------------
 static HINSTANCE g_inst = nullptr;
@@ -65,7 +65,14 @@ static HWND hPdfLbl, hWordLbl, hOptLbl, hThreadsLbl, hMinLbl, hMaxLbl;
 static HWND hThreads, hMinLen, hMaxLen;
 static HWND hUpper, hLower, hDigits, hSpecial;
 static HWND hRun, hCancel, hInfo, hClear;
+static HWND hDevLbl, hDevCpu, hDevGpu, hDevBoth, hGpuPick;
 static HWND hProgress;
+
+// Device selection: 0 = CPU, 1 = GPU, 2 = Both. g_gpus holds detected GPU
+// names; g_gpuIndex is the ordinal passed to the engine as --gpu-index.
+static int g_deviceMode = 0;
+static int g_gpuIndex = 0;
+static std::vector<std::wstring> g_gpus;
 static HWND hStatAttempts, hStatRate, hStatElapsed, hStatCandidate;
 static HWND hFoundLabel, hFoundEdit, hCopy;
 static HWND hLog;
@@ -147,8 +154,8 @@ static void appendLog(const std::wstring& text) {
 }
 
 // ---- Owner-drawn buttons -------------------------------------------------
-enum BtnKind { BK_SECONDARY = 0, BK_PRIMARY = 1, BK_DANGER = 2 };
-struct BtnState { int kind; bool hot; };
+enum BtnKind { BK_SECONDARY = 0, BK_PRIMARY = 1, BK_DANGER = 2, BK_SEG = 3 };
+struct BtnState { int kind; bool hot; bool selected; };
 
 static LRESULT CALLBACK BtnProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR ref) {
     BtnState* st = (BtnState*)ref;
@@ -173,7 +180,7 @@ static HWND makeButton(HWND parent, const wchar_t* text, int id, int kind) {
     HWND b = CreateWindowExW(0, L"BUTTON", text,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         0, 0, 10, 10, parent, (HMENU)(INT_PTR)id, g_inst, nullptr);
-    BtnState* st = new BtnState{kind, false};
+    BtnState* st = new BtnState{kind, false, false};
     SetWindowSubclass(b, BtnProc, 1, (DWORD_PTR)st);
     return b;
 }
@@ -197,6 +204,11 @@ static void drawButton(LPDRAWITEMSTRUCT d) {
     } else if (kind == BK_DANGER) {
         fill = pressed ? C_INK : C_SURF2; text = C_DANGER;
         border = hot ? C_DANGER : C_LINE;
+    } else if (kind == BK_SEG) {
+        bool sel = st && st->selected;
+        fill = sel ? C_AMBER : (hot ? C_SURF2 : C_SURF);
+        text = sel ? C_INK : C_PAPER;
+        border = sel ? C_AMBER : (hot ? C_AMBER : C_LINE);
     } else {
         fill = pressed ? C_SURF : (hot ? C_SURF2 : C_SURF2);
         text = C_PAPER; border = hot ? C_AMBER : C_LINE;
@@ -298,6 +310,16 @@ static void layout() {
     MoveWindow(hWordEdit, x + LW, y, cw - LW - BW - GAP, RH, TRUE);
     MoveWindow(hWordBrowse, x + cw - BW, y, BW, RH, TRUE);
     MoveWindow(hWordLbl, x, y + S(5), LW, S(20), TRUE);
+    y += RH + GAP + S(4);
+
+    // Device row (applies to both wordlist and brute modes)
+    int devLblW = S(64);
+    MoveWindow(hDevLbl, x, y + S(6), devLblW, S(20), TRUE);
+    int segW = S(74), dx = x + devLblW;
+    MoveWindow(hDevCpu,  dx, y, segW, RH, TRUE); dx += segW + S(6);
+    MoveWindow(hDevGpu,  dx, y, segW, RH, TRUE); dx += segW + S(6);
+    MoveWindow(hDevBoth, dx, y, segW, RH, TRUE); dx += segW + S(14);
+    MoveWindow(hGpuPick, dx, y, x + cw - dx, RH, TRUE);
     y += RH + GAP + S(4);
 
     // Options header
@@ -466,6 +488,105 @@ static bool launch(const std::wstring& cmdline, bool showCandidate) {
 
 static std::wstring quote(const std::wstring& s) { return L"\"" + s + L"\""; }
 
+// Run a short engine command to completion and return its stdout (UTF-8).
+// Used only for device probing at startup, never for the cracking loop.
+static std::string runCapture(const std::wstring& cmdline) {
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE hRead = nullptr, hWrite = nullptr;
+    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return "";
+    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = hWrite;
+    si.hStdError = hWrite;
+    std::vector<wchar_t> mutableCmd(cmdline.begin(), cmdline.end());
+    mutableCmd.push_back(L'\0');
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW, nullptr, exeDir().c_str(), &si, &pi);
+    CloseHandle(hWrite);
+    if (!ok) { CloseHandle(hRead); return ""; }
+    CloseHandle(pi.hThread);
+    std::string out;
+    char buf[1024];
+    DWORD got = 0;
+    while (ReadFile(hRead, buf, sizeof(buf), &got, nullptr) && got > 0) out.append(buf, got);
+    CloseHandle(hRead);
+    WaitForSingleObject(pi.hProcess, 5000);
+    CloseHandle(pi.hProcess);
+    return out;
+}
+
+// Probe GPUs once via `engine --list-devices`. Parses lines of the form
+// "  [N] name  (16 CU, 16384 MB)" into display names, ordinal order.
+static void populateGpus() {
+    g_gpus.clear();
+    std::wstring eng = enginePath();
+    if (!fileExists(eng)) return;
+    std::string out = runCapture(quote(eng) + L" --list-devices");
+    size_t pos = 0;
+    while (pos < out.size()) {
+        size_t eol = out.find('\n', pos);
+        std::string line = out.substr(pos, eol == std::string::npos ? std::string::npos : eol - pos);
+        pos = eol == std::string::npos ? out.size() : eol + 1;
+        size_t lb = line.find('[');
+        size_t rb = line.find(']');
+        if (lb == std::string::npos || rb == std::string::npos || rb < lb) continue;
+        std::string rest = line.substr(rb + 1);
+        size_t a = rest.find_first_not_of(" \t");
+        if (a == std::string::npos) continue;
+        size_t paren = rest.rfind("  (");
+        std::string name = rest.substr(a, paren == std::string::npos ? std::string::npos : paren - a);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\r')) name.pop_back();
+        if (!name.empty()) g_gpus.push_back(widen(name));
+    }
+}
+
+static void setSelected(HWND btn, bool sel) {
+    DWORD_PTR ref = 0;
+    GetWindowSubclass(btn, BtnProc, 1, &ref);
+    if (ref) ((BtnState*)ref)->selected = sel;
+    InvalidateRect(btn, nullptr, FALSE);
+}
+
+static void updateGpuPick() {
+    bool gpu = (g_deviceMode != 0) && !g_gpus.empty();
+    if (gpu) {
+        std::wstring t = g_gpus[g_gpuIndex] + (g_gpus.size() > 1 ? L"  \x25BE" : L"");
+        SetWindowTextW(hGpuPick, t.c_str());
+    }
+    ShowWindow(hGpuPick, gpu ? SW_SHOW : SW_HIDE);
+    EnableWindow(hGpuPick, gpu && g_gpus.size() > 1);
+}
+
+static void selectMode(int mode) {
+    if (mode != 0 && g_gpus.empty()) return;  // no GPU -> GPU/Both unavailable
+    g_deviceMode = mode;
+    setSelected(hDevCpu, mode == 0);
+    setSelected(hDevGpu, mode == 1);
+    setSelected(hDevBoth, mode == 2);
+    updateGpuPick();
+}
+
+// Popup menu to choose among multiple GPUs.
+static void pickGpu() {
+    if (g_gpus.size() < 2) return;
+    HMENU menu = CreatePopupMenu();
+    for (size_t i = 0; i < g_gpus.size(); ++i)
+        AppendMenuW(menu, MF_STRING | (i == (size_t)g_gpuIndex ? MF_CHECKED : 0),
+                    1000 + i, g_gpus[i].c_str());
+    RECT rc; GetWindowRect(hGpuPick, &rc);
+    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
+                             rc.left, rc.bottom, 0, g_hwnd, nullptr);
+    DestroyMenu(menu);
+    if (cmd >= 1000 && cmd - 1000 < (int)g_gpus.size()) {
+        g_gpuIndex = cmd - 1000;
+        updateGpuPick();
+    }
+}
+
 // ---- UI state toggles ----------------------------------------------------
 static void setRunning(bool run) {
     g_running = run;
@@ -473,8 +594,10 @@ static void setRunning(bool run) {
     EnableWindow(hInfo, !run);
     EnableWindow(hCancel, run);
     for (HWND h : {hPdfEdit, hPdfBrowse, hWordEdit, hWordBrowse, hThreads,
-                   hMinLen, hMaxLen, hUpper, hLower, hDigits, hSpecial})
+                   hMinLen, hMaxLen, hUpper, hLower, hDigits, hSpecial,
+                   hDevCpu, hDevGpu, hDevBoth})
         EnableWindow(h, !run);
+    EnableWindow(hGpuPick, !run && g_deviceMode != 0 && g_gpus.size() > 1);
     SendMessageW(hProgress, PBM_SETMARQUEE, run ? TRUE : FALSE, 30);
 }
 
@@ -561,6 +684,10 @@ static void doRun() {
         cmd += d ? L" --include-digits" : L" --exclude-digits";
         cmd += s ? L" --include-special" : L" --exclude-special";
     }
+
+    const wchar_t* dev = g_deviceMode == 1 ? L"gpu" : g_deviceMode == 2 ? L"both" : L"cpu";
+    cmd += std::wstring(L" --device ") + dev;
+    if (g_deviceMode != 0) cmd += L" --gpu-index " + std::to_wstring(g_gpuIndex);
 
     SetWindowTextW(hLog, L"");
     appendLog(L"$ " + cmd + L"\r\n\r\n");
@@ -783,7 +910,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case WM_GETMINMAXINFO: {
             MINMAXINFO* mmi = (MINMAXINFO*)l;
             mmi->ptMinTrackSize.x = S(720);
-            mmi->ptMinTrackSize.y = S(620);
+            mmi->ptMinTrackSize.y = S(672);
             return 0;
         }
 
@@ -797,7 +924,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             for (HWND c : {hPdfEdit, hWordEdit, hThreads, hMinLen, hMaxLen,
                            hUpper, hLower, hDigits, hSpecial, hFoundEdit})
                 SendMessageW(c, WM_SETFONT, (WPARAM)fBody, TRUE);
-            for (HWND c : {hPdfLbl, hWordLbl, hThreadsLbl, hMinLbl, hMaxLbl})
+            for (HWND c : {hPdfLbl, hWordLbl, hThreadsLbl, hMinLbl, hMaxLbl, hDevLbl})
                 SendMessageW(c, WM_SETFONT, (WPARAM)fBody, TRUE);
             SendMessageW(hOptLbl, WM_SETFONT, (WPARAM)fSemi, TRUE);
             SendMessageW(hFoundEdit, WM_SETFONT, (WPARAM)fFound, TRUE);
@@ -848,7 +975,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             SetBkColor(dc, ctl == hLog ? C_INK : C_SURF);
             COLORREF tc = C_PAPER;
             if (ctl == hPdfLbl || ctl == hWordLbl || ctl == hThreadsLbl ||
-                ctl == hMinLbl || ctl == hMaxLbl) tc = C_MUTED;
+                ctl == hMinLbl || ctl == hMaxLbl || ctl == hDevLbl) tc = C_MUTED;
             else if (ctl == hOptLbl) tc = C_AMBER;
             else if (ctl == hFoundLabel) tc = C_OK;
             else if (ctl == hStatCandidate) tc = C_AMBER;
@@ -887,6 +1014,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 case IDC_RUN:    doRun(); return 0;
                 case IDC_CANCEL: doCancel(); return 0;
                 case IDC_INFO:   doInfo(); return 0;
+                case IDC_DEV_CPU:  selectMode(0); return 0;
+                case IDC_DEV_GPU:  selectMode(1); return 0;
+                case IDC_DEV_BOTH: selectMode(2); return 0;
+                case IDC_GPUPICK:  pickGpu(); return 0;
                 case IDC_CLEAR:  SetWindowTextW(hLog, L""); return 0;
                 case IDC_COPY:   doCopy(); return 0;
                 case IDC_PDF_BROWSE:
@@ -936,11 +1067,22 @@ static void createControls() {
     hDigits  = makeCheck(g_hwnd, L"0-9", IDC_DIGITS, true);
     hSpecial = makeCheck(g_hwnd, L"Symbols", IDC_SPECIAL, true);
 
+    hDevLbl  = makeLabel(g_hwnd, L"Device", fBody);
+    hDevCpu  = makeButton(g_hwnd, L"CPU", IDC_DEV_CPU, BK_SEG);
+    hDevGpu  = makeButton(g_hwnd, L"GPU", IDC_DEV_GPU, BK_SEG);
+    hDevBoth = makeButton(g_hwnd, L"Both", IDC_DEV_BOTH, BK_SEG);
+    hGpuPick = makeButton(g_hwnd, L"", IDC_GPUPICK, BK_SECONDARY);
+
     hRun    = makeButton(g_hwnd, L"Unlock", IDC_RUN, BK_PRIMARY);
     hCancel = makeButton(g_hwnd, L"Cancel", IDC_CANCEL, BK_DANGER);
     hInfo   = makeButton(g_hwnd, L"PDF Info", IDC_INFO, BK_SECONDARY);
     hClear  = makeButton(g_hwnd, L"Clear log", IDC_CLEAR, BK_SECONDARY);
     EnableWindow(hCancel, FALSE);
+
+    populateGpus();
+    EnableWindow(hDevGpu, !g_gpus.empty());
+    EnableWindow(hDevBoth, !g_gpus.empty());
+    selectMode(0);
 
     hProgress = CreateWindowExW(0, PROGRESS_CLASSW, nullptr,
         WS_CHILD | WS_VISIBLE | PBS_MARQUEE | PBS_SMOOTH,
@@ -986,14 +1128,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     wc.lpszClassName = L"UnlockPdfWindow";
     RegisterClassExW(&wc);
 
-    int w = MulDiv(820, 96, 96), h = MulDiv(760, 96, 96);
+    int w = MulDiv(820, 96, 96), h = MulDiv(808, 96, 96);
     HWND win = CreateWindowExW(0, wc.lpszClassName, APP_TITLE,
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h,
         nullptr, nullptr, inst, nullptr);
     if (!win) return 1;
 
     // Resize to DPI now that the window (and its DPI) exist.
-    int dw = MulDiv(820, g_dpi, 96), dh = MulDiv(760, g_dpi, 96);
+    int dw = MulDiv(820, g_dpi, 96), dh = MulDiv(808, g_dpi, 96);
     SetWindowPos(win, nullptr, 0, 0, dw, dh, SWP_NOMOVE | SWP_NOZORDER);
 
     ShowWindow(win, show);
