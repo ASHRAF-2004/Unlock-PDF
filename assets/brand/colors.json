@@ -1,0 +1,27 @@
+{
+  "name": "Unlock PDF",
+  "family": "black / white / amber (portfolio-aligned, distinct mark)",
+  "tokens": {
+    "ink":          "#0E0F12",
+    "surface":      "#16181D",
+    "surface2":     "#1E2128",
+    "line":         "#2A2E37",
+    "paper":        "#F6F6F3",
+    "muted":        "#8A8F98",
+    "amber":        "#F5A524",
+    "amberBright":  "#FFB838",
+    "amberDeep":    "#B9770F",
+    "success":      "#4ADE80",
+    "danger":       "#F87171"
+  },
+  "usage": {
+    "amber":       "primary brand / open-shackle / run actions / found-password accent",
+    "amberBright": "hover + gradient top stop",
+    "amberDeep":   "gradient bottom stop + pressed",
+    "ink":         "window / icon-tile background",
+    "paper":       "primary text on dark",
+    "muted":       "secondary text, labels",
+    "success":     "password found",
+    "danger":      "errors / cancel"
+  }
+}
